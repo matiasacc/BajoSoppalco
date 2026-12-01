@@ -265,6 +265,8 @@ tr.flash td{animation:fl 1s ease-out}
 
    <div id="s-maestro">
      <div class="bar"><input id="mf" placeholder="Filtrar por código, nombre, sector o proveedor" style="max-width:320px;margin:0">
+     <button id="fmasiva" class="btn sm" type="button" title="Elegir varias fotos a la vez: cada archivo tiene que llamarse como el código del insumo (ej. 30107-000012G.jpg)">Subir fotos en lote</button>
+     <input id="ffiles" type="file" accept="image/*" multiple hidden>
      <span class="mut">Editar en la celda y tocar Guardar en la fila. Las cantidades van en la unidad base.</span></div>
      <div class="tw"><table class="mt">
       <thead><tr><th>Código</th><th>Insumo</th><th>Sector</th><th>Ubic.</th><th>Unidad base</th><th>Empaque 1</th><th>Cant. x emp. 1</th><th>Empaque 2</th><th>Cant. x emp. 2</th>
@@ -869,6 +871,46 @@ $("ffile").onchange = async () => {
   const r = await api("/api/admin/foto", {cod:FOTO_COD, data});
   msg($("amsg"), esc(r.ok ? r.d.msg : r.d.error), r.ok ? "ok" : "err");
   if(r.ok){ if(!$("s-maestro").hidden) await loadMaestro(); else await loadEtiq(); cargarDatos(); }
+};
+
+/* ---- carga de fotos en lote: el nombre de cada archivo es el código del insumo ----
+   Se compara igual que la lectora (solo letras y números), así "PAPEL KRAFT 80GR_1070.jpg" sirve para
+   el código PAPEL KRAFT 80GR/1070, que no puede escribirse tal cual en un nombre de archivo. */
+function codDeArchivo(nombre){
+  const base = nombre.replace(/\.[^.]+$/, "").replace(/\s*\(\d+\)$/, "").replace(/^[´'`]+/, "").trim().toUpperCase();
+  if(M.some(i => i.cod === base)) return base;
+  const nb = normBar(base); if(!nb) return null;
+  const hits = M.filter(i => normBar(i.cod) === nb || (i.bar && normBar(i.bar) === nb));
+  return hits.length === 1 ? hits[0].cod : null;
+}
+$("fmasiva").onclick = () => { $("ffiles").value = ""; $("ffiles").click(); };
+$("ffiles").onchange = async () => {
+  const files = [...$("ffiles").files]; if(!files.length) return;
+  const porCod = new Map(), sinCod = [], repetidos = [];
+  files.forEach(f => {
+    const c = codDeArchivo(f.name);
+    if(!c){ sinCod.push(f.name); return; }
+    if(porCod.has(c)) repetidos.push(`${porCod.get(c).name} (se usó ${f.name})`);
+    porCod.set(c, f);                         // si hay dos fotos para el mismo código, queda la última
+  });
+  const fotoAntes = new Set(M.filter(i => i.foto).map(i => i.cod));
+  let ok = 0, reemplazadas = 0; const errores = [];
+  let n = 0;
+  for(const [cod, f] of porCod){
+    n++; msg($("amsg"), `Subiendo fotos… ${n} de ${porCod.size}`);
+    let data;
+    try{ data = await achicarImagen(f, 900); }
+    catch(e){ errores.push(`${f.name}: no se pudo leer la imagen${/\.hei[cf]$/i.test(f.name) ? " (formato HEIC del celular: pasarla a JPG)" : ""}`); continue; }
+    const r = await api("/api/admin/foto", {cod, data});
+    if(r.ok){ ok++; if(fotoAntes.has(cod)) reemplazadas++; } else errores.push(`${f.name}: ${r.d.error || "error"}`);
+    if(r.status === 401) break;
+  }
+  const partes = [`<b>${ok} ${ok===1 ? "foto subida" : "fotos subidas"}</b>` + (reemplazadas ? ` (${reemplazadas} ${reemplazadas===1?"reemplazó":"reemplazaron"} una foto anterior)` : "") + "."];
+  if(sinCod.length) partes.push(`Sin insumo con ese código (${sinCod.length}): ${sinCod.map(esc).join(", ")}. El nombre del archivo tiene que ser el código.`);
+  if(repetidos.length) partes.push(`Fotos repetidas para un mismo insumo, no se usaron: ${repetidos.map(esc).join(", ")}.`);
+  if(errores.length) partes.push(`Con error: ${errores.map(esc).join("; ")}.`);
+  msg($("amsg"), partes.join("<br>"), (sinCod.length || errores.length) ? "warn" : "ok");
+  await loadMaestro(); cargarDatos();
 };
 
 /* ---- etiquetas / catálogo para imprimir ---- */
