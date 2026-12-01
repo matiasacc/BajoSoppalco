@@ -184,14 +184,13 @@ tr.flash td{animation:fl 1s ease-out}
      <button id="tS" class="on" type="button">SALIDA</button>
      <button id="tE" type="button">ENTRADA</button>
    </div>
-   <label class="scanl">Escanear código (lectora)<input id="scan" class="scan" autocomplete="off" placeholder="Pasar la lectora, o escribir el código y Enter"></label>
+   <label class="scanl">Escanear o buscar<input id="scan" class="scan" autocomplete="off" placeholder="Pasar la lectora, o escribir código o nombre"></label>
  </div>
  <div id="smsg" class="msg"></div>
 
  <div class="cwrap">
  <section id="galeria">
    <div class="gbar">
-     <input id="gbuscar" placeholder="Buscar insumo por nombre o código" autocomplete="off">
      <div id="gsect" class="chips"></div>
    </div>
    <div id="ggrid" class="ggrid"></div>
@@ -516,17 +515,27 @@ function renderGaleria(){
   if(GSECT && !sects.includes(GSECT)) GSECT = "";
   $("gsect").innerHTML = [`<button data-s="" class="${GSECT?"":"on"}" type=button>Todos</button>`].concat(sects.map(x => `<button data-s="${esc(x)}" class="${GSECT===x?"on":""}" type=button>${esc(x)}</button>`)).join("");
   $("gsect").querySelectorAll("button").forEach(b => b.onclick = () => { GSECT = b.dataset.s; renderGaleria(); });
-  const rows = D.items.filter(i => (!GSECT || i.sec === GSECT) && hasAll(i.cod + " " + i.ins, $("gbuscar").value));
+  const rows = D.items.filter(i => (!GSECT || i.sec === GSECT) && hasAll(i.cod + " " + i.ins, $("scan").value));
   $("ggrid").innerHTML = rows.map(i => `<button class="gt ${claseEstado(i.estado)}" data-c="${esc(i.cod)}" type=button>
       <div class="gimg">${imgFoto(i)}</div><div class="gn">${esc(i.ins)}</div>
       <div class="gs">${i.act === null ? "Stock s/d" : `Stock: ${fmt(i.act)} ${esc(plural(i.ub, i.act))}`}${i.estado !== "OK" && i.act !== null ? " · " + esc(i.estado) : ""}</div></button>`).join("")
-    || `<p class=mut>Sin resultados.</p>`;
+    || `<p class=mut>Sin resultados para “${esc($("scan").value)}”.</p>`;
   $("ggrid").querySelectorAll(".gt").forEach(b => b.onclick = () => abrirPick(b.dataset.c));
 }
-$("gbuscar").oninput = renderGaleria;
-$("gbuscar").onkeydown = e => {
-  if(e.key === "Enter"){ e.preventDefault(); const t = $("ggrid").querySelector(".gt"); if(t) abrirPick(t.dataset.c); }
-  if(e.key === "Escape"){ $("gbuscar").value = ""; renderGaleria(); }
+/* Una sola casilla para lectora y búsqueda:
+   - escribir filtra las fotos al instante;
+   - Enter con un código exacto (lectora o tipeado) suma 1 a la lista;
+   - Enter con parte de un nombre o código abre el primer insumo que aparece. */
+$("scan").oninput = renderGaleria;
+$("scan").onkeydown = e => {
+  if(e.key === "Escape"){ $("scan").value = ""; renderGaleria(); return; }
+  if(e.key !== "Enter") return;
+  e.preventDefault(); e.stopPropagation();    // que este Enter no confirme también la ventana que se abre
+  const q = $("scan").value.trim(); if(!q) return;
+  if(BAR[normBar(q)]){ procesarScan(q); $("scan").value = ""; renderGaleria(); return; }
+  const t = $("ggrid").querySelector(".gt");
+  if(t){ abrirPick(t.dataset.c); return; }
+  procesarScan(q); $("scan").value = ""; renderGaleria();     // sin coincidencias: avisa "no encontrado"
 };
 let PK = null;
 function abrirPick(cod){
@@ -541,7 +550,11 @@ function abrirPick(cod){
   pkAviso();
   $("pick").hidden = false; $("pkn").focus(); $("pkn").select();
 }
-function cerrarPick(){ $("pick").hidden = true; PK = null; if($("gbuscar").value){ $("gbuscar").value = ""; renderGaleria(); } focoScan(); }
+function cerrarPick(){
+  $("pick").hidden = true; PK = null;
+  if($("scan").value){ $("scan").value = ""; renderGaleria(); }
+  $("scan").focus();                  // el cursor vuelve a la casilla para seguir escaneando o buscando
+}
 const pkVal = () => parseFloat(($("pkn").value || "").replace(",", "."));
 $("pkmenos").onclick = () => { const v = pkVal(); $("pkn").value = String(Math.max(1, Math.round(((v > 0 ? v : 1) - 1) * 1000) / 1000) || 1); pkAviso(); };
 $("pkmas").onclick = () => { const v = pkVal(); $("pkn").value = String(Math.round(((v > 0 ? v : 0) + 1) * 1000) / 1000); pkAviso(); };
@@ -588,7 +601,6 @@ function procesarScan(raw){
   beep(true);
   msg($("smsg"), `${tipo==="SALIDA"?"Salida":"Entrada"}: <b>${esc(cod)}</b> · ${esc(i.ins)} → ${fmt(l.cant)} ${esc(plural(i.ub, l.cant))} en la lista`, "ok");
 }
-$("scan").onkeydown = e => { if(e.key==="Enter"){ e.preventDefault(); procesarScan($("scan").value); $("scan").value=""; } };
 
 /* Si la lectora "tipea" con el cursor en otro campo, se detecta la ráfaga rápida + Enter
    y se la toma como lectura (solo en la pestaña Cargar). */
