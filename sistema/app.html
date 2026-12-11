@@ -30,6 +30,11 @@ input:focus,select:focus{outline:2px solid var(--ac);outline-offset:-1px}
 .tipo{display:grid;grid-template-columns:1fr 1fr;margin:4px 0 12px}
 .tipo button{padding:12px;font:bold 15px Arial;border:1px solid var(--ln);background:var(--bg);color:var(--fg);cursor:pointer}
 .tipo button.on{background:var(--ac);color:var(--acf);border-color:var(--ac)}
+/* SALIDA en rojo, ENTRADA en verde: el seleccionado lleno, el otro solo con borde y letra de su color */
+#tS{color:#c62828;border:2px solid #c62828} #tE{color:#2e7d32;border:2px solid #2e7d32}
+#tS.on{background:#c62828;color:#fff;border-color:#c62828} #tE.on{background:#2e7d32;color:#fff;border-color:#2e7d32}
+.pktipo.S{color:#c62828} .pktipo.E{color:#2e7d32}
+select.esS{color:#c62828;font-weight:bold;border-color:#c62828} select.esE{color:#2e7d32;font-weight:bold;border-color:#2e7d32}
 .btn{padding:9px 14px;font:inherit;border:1px solid var(--ac);background:var(--bg);color:var(--fg);cursor:pointer}
 .btn.pri{background:var(--ac);color:var(--acf);font-weight:bold}
 .btn:disabled{opacity:.4;cursor:default}
@@ -477,10 +482,11 @@ $("ftodo").onclick = () => { $("fdesde").value = ""; $("fhasta").value = ""; $("
 $("fsector").onchange = () => $("recInv").click();
 
 /* ---------------- CARGA ---------------- */
-let D = {items:[], personas:[], ultimos:[]}, IT = {}, BAR = {}, tipo = store.get("tipo","SALIDA"), sel = null, lista = store.get("lista", []), sugIdx = 0;
+let D = {items:[], personas:[], ultimos:[]}, IT = {}, BAR = {}, tipo = "SALIDA", sel = null, lista = store.get("lista", []), sugIdx = 0;
 const normBar = s => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
-function setTipo(t){ tipo=t; store.set("tipo",t); $("tS").classList.toggle("on",t==="SALIDA"); $("tE").classList.toggle("on",t==="ENTRADA"); focoScan(); }
+/* SALIDA es lo habitual: arranca siempre en SALIDA y vuelve a SALIDA después de cada carga, al ingresar y al salir */
+function setTipo(t){ tipo=t; $("tS").classList.toggle("on",t==="SALIDA"); $("tE").classList.toggle("on",t==="ENTRADA"); focoScan(); }
 /* Entrada a mano: por defecto en empaque (caja). Salida y lectora: unidad suelta. */
 const plural = (w,n) => { w=(w||"").toLowerCase(); return (!w || n===1) ? w : w + (/[aeiou]$/.test(w) ? "s" : "es"); };
 function enEmp(i){ if(!i.emp || !i.fac || i.act===null || i.act<0) return ""; const c=Math.floor(i.act/i.fac), s=Math.round((i.act-c*i.fac)*10)/10; return `${c} ${plural(i.emp,c)}` + (s ? ` + ${fmt(s)} ${plural(i.ub,s)}` : ""); }
@@ -548,6 +554,7 @@ function abrirPick(cod){
   $("pknom").textContent = i.ins;
   $("pkstock").innerHTML = stockTxt(i);
   $("pktipo").textContent = tipo === "SALIDA" ? "SALIDA (se saca)" : "ENTRADA (ingresa)";
+  $("pktipo").className = "pktipo " + (tipo === "SALIDA" ? "S" : "E");
   $("pkuni").innerHTML = uniOpts(i);
   $("pkuni").value = (tipo === "ENTRADA" && i.emp) ? i.emp : i.ub;
   $("pkn").value = "1"; $("pkobs").value = "";
@@ -575,7 +582,7 @@ $("pick").onclick = e => { if(e.target === $("pick")) cerrarPick(); };
 $("pkok").onclick = () => {
   const v = pkVal(); if(!(v > 0)){ $("pkn").focus(); return; }
   const i = IT[PK], l = sumarALista(PK, v, $("pkuni").value, tipo, $("pkobs").value.trim());
-  msg($("smsg"), `${tipo==="SALIDA"?"Salida":"Entrada"}: <b>${esc(i.cod)}</b> · ${esc(i.ins)} → ${fmt(l.cant)} ${esc(plural(l.unidad, l.cant))} en la lista`, "ok");
+  msg($("smsg"), `${tipo==="SALIDA"?"<b style=\"color:#c62828\">SALIDA</b>":"<b style=\"color:#2e7d32\">ENTRADA</b>"}: <b>${esc(i.cod)}</b> · ${esc(i.ins)} → ${fmt(l.cant)} ${esc(plural(l.unidad, l.cant))} en la lista`, "ok");
   cerrarPick();
 };
 document.addEventListener("keydown", e => {
@@ -603,7 +610,7 @@ function procesarScan(raw){
   const i = IT[cod];
   const l = sumarALista(cod, 1, i.ub, tipo, "");
   beep(true);
-  msg($("smsg"), `${tipo==="SALIDA"?"Salida":"Entrada"}: <b>${esc(cod)}</b> · ${esc(i.ins)} → ${fmt(l.cant)} ${esc(plural(i.ub, l.cant))} en la lista`, "ok");
+  msg($("smsg"), `${tipo==="SALIDA"?"<b style=\"color:#c62828\">SALIDA</b>":"<b style=\"color:#2e7d32\">ENTRADA</b>"}: <b>${esc(cod)}</b> · ${esc(i.ins)} → ${fmt(l.cant)} ${esc(plural(i.ub, l.cant))} en la lista`, "ok");
 }
 
 /* Si la lectora "tipea" con el cursor en otro campo, se detecta la ráfaga rápida + Enter
@@ -664,7 +671,7 @@ function renderLista(flash){
     const i = IT[l.cod]; if(!i) return "";
     const exc = l.tipo==="SALIDA" && excede(l.cod); if(exc) hayExc = true;
     return `<tr data-k="${k}" class="${k===flash?"flash":""}">
-     <td><select data-f="tipo"><option value="SALIDA" ${l.tipo==="SALIDA"?"selected":""}>S</option><option value="ENTRADA" ${l.tipo==="ENTRADA"?"selected":""}>E</option></select></td>
+     <td><select data-f="tipo" class="${l.tipo==="SALIDA"?"esS":"esE"}"><option value="SALIDA" ${l.tipo==="SALIDA"?"selected":""}>S</option><option value="ENTRADA" ${l.tipo==="ENTRADA"?"selected":""}>E</option></select></td>
      <td class="lins">${esc(l.ins)}<small>${esc(l.cod)}</small></td>
      <td style="white-space:nowrap"><button class="btn sm" data-d="-1" type=button>−</button>
        <input data-f="cant" value="${l.cant}" inputmode="decimal" class="qty">
@@ -695,7 +702,7 @@ $("cargar").onclick = async () => {
   const r = await api("/api/movimientos", {lineas: lista.map(l => ({tipo:l.tipo==="ENTRADA"?"E":"S", cod:l.cod, cant:String(l.cant), unidad:l.unidad, obs:l.obs, ref:l.tipo==="ENTRADA" ? $("cref").value.trim() : ""}))});
   if(r.ok){
     msg($("msg"), r.d.pendiente ? `${nMov(r.d.ok)} en espera (el Excel está abierto). Se pasan solos al Excel cuando se cierre.` : `Listo: ${nMov(r.d.ok)} ${r.d.ok===1?"cargado":"cargados"} a nombre de ${esc(USR.nombre)}${USR.nombre.endsWith(".")?"":"."}`, r.d.pendiente ? "warn" : "ok");
-    lista = []; store.set("lista", lista); $("cref").value = ""; msg($("smsg"), ""); await cargarDatos(); $("scan").focus();
+    lista = []; store.set("lista", lista); $("cref").value = ""; msg($("smsg"), ""); setTipo("SALIDA"); await cargarDatos(); $("scan").focus();
   }else if(r.status === 401){
     salir("vencida");
   }else{
@@ -725,13 +732,13 @@ async function ingresar(){
   USR = {token:r.d.token, nombre:r.d.nombre, legajo:r.d.legajo, cambiar:r.d.cambiar};
   INACT = r.d.inactividad || 300; guardarUsr();
   $("ilegajo").value = ""; $("iclave").value = ""; msg($("imsg"), "");
-  lista = []; store.set("lista", lista); renderLista();
+  lista = []; store.set("lista", lista); renderLista(); setTipo("SALIDA");
   ultimaAct = Date.now(); mostrarCarga(); focoScan();
 }
 async function salir(motivo){
   if(USR) await api("/api/salir", {});
   USR = null; guardarUsr();
-  lista = []; store.set("lista", lista); renderLista();
+  lista = []; store.set("lista", lista); renderLista(); setTipo("SALIDA");
   msg($("smsg"), ""); msg($("msg"), "");
   $("cambio").dataset.voluntario = "";
   mostrarCarga();
