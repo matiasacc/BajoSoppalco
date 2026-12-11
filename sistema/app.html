@@ -631,7 +631,7 @@ document.addEventListener("keydown", e => {
 const nMov = n => n === 1 ? "1 movimiento" : `${n} movimientos`;
 function stockTxt(i){
   if(i.act===null) return `<b>Stock: s/d</b> <span class=mut>(${esc(i.estado)})</span>`;
-  let t = `<b>Stock: ${fmt(i.act)} ${esc(i.ub)}</b>`;
+  let t = `<b>Stock: ${fmt(i.act)} ${esc(plural(i.ub, i.act))}</b>`;
   const e = enEmp(i); if(e) t += ` <span class=mut>= ${esc(e)}</span>`;
   if(i.estado!=="OK") t += ` · <b>* ${esc(i.estado)}</b>`;
   if(i.min !== null && i.min !== undefined) t += ` <span class=mut>(mínimo ${fmt(i.min)})</span>`;
