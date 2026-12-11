@@ -285,14 +285,16 @@ tr.flash td{animation:fl 1s ease-out}
    </div>
 
    <div id="s-pers" hidden>
-     <p class="mut">Cada persona entra a Cargar con su legajo y contraseña. La contraseña la escribe la propia persona con <b>Definir contraseña</b>: queda cifrada y nadie más la ve. Al borrar a alguien, sus movimientos se conservan en el historial.</p>
+     <p class="mut">Cada persona entra a Cargar con su legajo y contraseña. La contraseña la puede escribir la propia persona con <b>Definir contraseña</b>, o se le da una <b>provisoria</b> que cambia sola en su primer ingreso. Queda cifrada y nadie la ve. Al borrar a alguien, sus movimientos se conservan en el historial.</p>
+     <div class="bar"><button id="pprovtodos" class="btn sm" type="button">Contraseña provisoria para los que no tienen</button></div>
      <div id="ppanel" class="card" hidden style="margin:0 0 12px;max-width:520px">
        <b id="ptitulo"></b>
-       <p class="mut" style="margin:4px 0 8px">Que la persona escriba su contraseña (mín. 4 caracteres).</p>
+       <p id="pexpl" class="mut" style="margin:4px 0 8px">Que la persona escriba su contraseña, o poner una provisoria (mín. 4 caracteres).</p>
        <div class="grid">
          <label>Contraseña<input id="pc1" type="password" autocomplete="new-password"></label>
          <label>Repetir<input id="pc2" type="password" autocomplete="new-password"></label>
        </div>
+       <label id="lprov" style="display:flex;gap:6px;align-items:center;margin:2px 0 8px;font-size:14px"><input id="pprov" type="checkbox" style="width:auto;margin:0"> Provisoria: pedir que la cambie en su primer ingreso</label>
        <div class="bar"><button id="pcok" class="btn pri" type="button">Guardar</button><button id="pcno" class="btn" type="button">Cancelar</button></div>
      </div>
      <div class="tw"><table class="mt"><thead><tr><th>Legajo</th><th>Nombre</th><th>Observaciones</th><th>Contraseña</th><th>Activo</th><th>Mov.</th><th></th></tr></thead><tbody id="pt"></tbody></table></div>
@@ -1212,7 +1214,11 @@ function editarMov(tr, m){
 
 async function loadPers(){
   const r = await api("/api/admin/personas"); if(!r.ok){ if(r.status!==401) msg($("amsg"), esc(r.d.error), "err"); return; }
-  const est = p => !p.tiene_clave ? "<b>* Falta</b>" : "Definida";
+  const est = p => !p.tiene_clave ? "<b>* Falta</b>" : (p.cambiar ? "<span title='La cambia en su primer ingreso'>Provisoria</span>" : "Definida");
+  P = r.d.personas;
+  const sinClave = P.filter(p => p.activo && !p.tiene_clave).length;
+  $("pprovtodos").disabled = !sinClave;
+  $("pprovtodos").textContent = sinClave ? `Contraseña provisoria para los que no tienen (${sinClave})` : "Todos tienen contraseña";
   let h = `<tr><td><input data-f="legajo" placeholder="Legajo" style="min-width:80px"></td><td><input data-f="nombre" class="w" placeholder="Nombre y apellido"></td>
     <td><input data-f="obs" placeholder="—"></td><td></td><td></td><td></td>
     <td><button class="btn sm pri" data-nuevo type=button>Agregar</button></td></tr>`;
@@ -1247,19 +1253,30 @@ async function persona(datos){
   if(r.ok) await loadPers();
   return r;
 }
-/* la persona escribe su contraseña; el administrador no la ve */
-let PCLAVE = null;
+/* la persona escribe su contraseña, o el administrador le da una provisoria que se cambia al primer ingreso */
+let PCLAVE = null, P = [];
 function cerrarClave(){ $("pc1").value = ""; $("pc2").value = ""; $("ppanel").hidden = true; PCLAVE = null; }
 function abrirClave(base){
   PCLAVE = base; $("ptitulo").textContent = `Contraseña de ${base.nombre_actual}`;
+  $("pexpl").textContent = "Que la persona escriba su contraseña, o poner una provisoria (mín. 4 caracteres).";
+  $("pprov").checked = false; $("pprov").disabled = false;
   $("pc1").value = ""; $("pc2").value = ""; $("ppanel").hidden = false; $("pc1").focus();
 }
+$("pprovtodos").onclick = () => {
+  const sin = P.filter(p => p.activo && !p.tiene_clave);
+  PCLAVE = {accion:"provisoria_todos"};
+  $("ptitulo").textContent = `Contraseña provisoria para ${sin.length} ${sin.length===1?"persona":"personas"} sin contraseña`;
+  $("pexpl").textContent = sin.map(p => p.nombre).join(", ") + ". Todos entran con la misma y la cambian en su primer ingreso.";
+  $("pprov").checked = true; $("pprov").disabled = true;
+  $("pc1").value = ""; $("pc2").value = ""; $("ppanel").hidden = false; $("pc1").focus();
+};
 $("pcno").onclick = cerrarClave;
 $("pc2").onkeydown = e => { if(e.key === "Enter") $("pcok").click(); };
 $("pcok").onclick = async () => {
   if(!PCLAVE) return;
   if($("pc1").value !== $("pc2").value){ msg($("amsg"), "Las contraseñas no coinciden. Volver a escribirlas.", "err"); $("pc1").value = ""; $("pc2").value = ""; $("pc1").focus(); return; }
-  const datos = Object.assign({}, PCLAVE, {accion:"clave", clave:$("pc1").value});
+  const datos = PCLAVE.accion === "provisoria_todos" ? {accion:"provisoria_todos", clave:$("pc1").value}
+    : Object.assign({}, PCLAVE, {accion:"clave", clave:$("pc1").value, provisoria:$("pprov").checked});
   $("pc1").value = ""; $("pc2").value = "";
   const r = await persona(datos);
   if(r.ok) cerrarClave(); else $("pc1").focus();

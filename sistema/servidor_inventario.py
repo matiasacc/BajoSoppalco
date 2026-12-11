@@ -398,7 +398,8 @@ def api_mi_clave(body, ses):
         if not ses["cambiar"] and not cm.clave_ok(cm.norm(body.get("actual")), p["clave"]):
             return 400, dict(error="La contraseña actual no es correcta.")
         if cm.clave_ok(nueva, p["clave"]):
-            return 400, dict(error="La nueva contraseña tiene que ser distinta de la anterior.")
+            return 400, dict(error="La nueva contraseña tiene que ser distinta de la "
+                                   + ("provisoria." if ses["cambiar"] else "anterior."))
         ws.cell(row=p["fila"], column=cm.P_CLA).value = cm.hash_clave(nueva)
         ws.cell(row=p["fila"], column=cm.P_CAM).value = None
         try:
@@ -639,7 +640,22 @@ def api_admin_personas_post(body):
                     return f"'{nombre}' ya está en la lista."
             return None
 
-        if accion == "nuevo":
+        if accion == "provisoria_todos":
+            # una contraseña provisoria para todos los activos que todavía no tienen; la cambian al primer ingreso
+            if len(clave) < 4:
+                return 400, dict(error="La contraseña debe tener al menos 4 caracteres.")
+            sin = [x for x in per if x["activo"] and not x["clave"]]
+            if not sin:
+                return 400, dict(error="No hay personas activas sin contraseña.")
+            h = cm.hash_clave(clave)
+            for x in sin:
+                ws.cell(row=x["fila"], column=cm.P_CLA).value = h
+                ws.cell(row=x["fila"], column=cm.P_CAM).value = "Sí"
+                FALLOS.pop(norm_leg(x["legajo"]), None)
+            n = len(sin)
+            msg = (f"Contraseña provisoria asignada a {n} {'persona' if n == 1 else 'personas'}: "
+                   + ", ".join(x["nombre"] for x in sin) + ". La cambian al primer ingreso.")
+        elif accion == "nuevo":
             e = chequeos()
             if e:
                 return 400, dict(error=e)
@@ -668,11 +684,13 @@ def api_admin_personas_post(body):
                 # la escribe la propia persona en la pantalla de Administración (campos ocultos)
                 if len(clave) < 4:
                     return 400, dict(error="La contraseña debe tener al menos 4 caracteres.")
+                provisoria = bool(body.get("provisoria"))
                 ws.cell(row=fila, column=cm.P_CLA).value = cm.hash_clave(clave)
-                ws.cell(row=fila, column=cm.P_CAM).value = None
+                ws.cell(row=fila, column=cm.P_CAM).value = "Sí" if provisoria else None
                 cerrar_sesiones(norm_leg(p["legajo"]))
                 FALLOS.pop(norm_leg(p["legajo"]), None)
-                msg = f"Contraseña de {p['nombre']} guardada."
+                msg = (f"Contraseña provisoria de {p['nombre']} guardada: la cambia al primer ingreso." if provisoria
+                       else f"Contraseña de {p['nombre']} guardada.")
             elif accion in ("activar", "desactivar"):
                 ws.cell(row=fila, column=cm.P_ACT).value = "Sí" if accion == "activar" else "No"
                 if accion == "desactivar":
