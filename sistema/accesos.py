@@ -108,8 +108,8 @@ def crear_accesos():
     esc, ini = accesos()
     crear_acceso(esc, pythonw(), f'"{os.path.join(BASE, "abrir_inventario.pyw")}"', "Inventario Bajo Soppalco")
     paso(f"      Escritorio: {esc}")
-    crear_acceso(ini, pythonw(), f'"{os.path.join(BASE, "servidor_inventario.py")}" --sin-navegador',
-                 "Inventario Bajo Soppalco (servidor)")
+    # al iniciar sesión: levanta el servidor y abre la ventana del programa (maximizada)
+    crear_acceso(ini, pythonw(), f'"{os.path.join(BASE, "abrir_inventario.pyw")}"', "Inventario Bajo Soppalco")
     paso(f"      Inicio de sesion: {ini}")
 
 
