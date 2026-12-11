@@ -190,6 +190,7 @@ def snapshot():
 
 # ---------------------------------------------------------------- fotos de productos
 FOTOS = os.path.join(cm.DATOS, "fotos")
+AYUDA = os.path.join(cm.DATOS, "ayuda")     # guia.pdf y cartel.pdf (botón Ayuda)
 RE_FOTO_SIMPLE = re.compile(r"[A-Z0-9\-]{1,30}")
 
 
@@ -924,6 +925,15 @@ class H(BaseHTTPRequestHandler):
                 return self._send(404, dict(error="Sin foto"))
             with open(p, "rb") as fh:
                 return self._send(200, fh.read(), "image/jpeg", {"Cache-Control": "max-age=86400"})
+        if path in ("/ayuda/guia.pdf", "/ayuda/cartel.pdf"):
+            # guía y cartel de la planta: viven en datos\ayuda (no en el repositorio, llevan datos internos)
+            f = os.path.join(AYUDA, path.rsplit("/", 1)[1])
+            if os.path.isfile(f):
+                with open(f, "rb") as fh:
+                    return self._send(200, fh.read(), "application/pdf", {"Cache-Control": "no-cache"})
+            return self._send(404, "<p style='font:15px Arial;margin:30px'>Todavía no está cargado este PDF.<br>"
+                                   f"Copiar <b>{os.path.basename(f)}</b> en la carpeta <b>datos\\ayuda</b> de la PC del depósito.</p>",
+                              "text/html; charset=utf-8")
         if path in ("/favicon.ico", "/icono.png"):
             f = os.path.join(BASE, "inventario.ico" if path.endswith(".ico") else "icono.png")
             if os.path.exists(f):
@@ -1099,6 +1109,10 @@ def main():
         time.sleep(3)
         return
     cm.asegurar_excel()
+    try:
+        os.makedirs(AYUDA, exist_ok=True)
+    except OSError:
+        pass
     try:                                     # hojas de insumos críticos y columna Referencia (si faltan)
         with LOCK:
             wb = openpyxl.load_workbook(cm.XLSX)

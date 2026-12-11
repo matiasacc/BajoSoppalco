@@ -17,6 +17,11 @@ header b{font-size:16px}
 nav{display:flex;gap:4px;flex-wrap:wrap}
 nav button{background:none;border:1px solid var(--ln);color:var(--fg);padding:7px 12px;font:inherit;cursor:pointer}
 nav button.tema{margin-left:8px;color:var(--mut)}
+.ayuda{position:relative;display:inline-block}
+.ayuda .menu{position:absolute;right:0;top:calc(100% + 4px);background:var(--bg);border:1px solid var(--ln);z-index:20;min-width:230px;box-shadow:0 4px 14px rgba(0,0,0,.15)}
+.ayuda .menu a{display:block;padding:10px 14px;color:var(--fg);text-decoration:none;white-space:nowrap}
+.ayuda .menu a:hover{background:var(--ln)}
+.ayuda .menu[hidden]{display:none !important}
 nav button.on{background:var(--ac);color:var(--acf);border-color:var(--ac)}
 main{max-width:none;margin:0 auto;padding:16px 20px}
 section[hidden]{display:none}
@@ -149,6 +154,8 @@ tr.flash td{animation:fl 1s ease-out}
   <nav>
     <button data-tab="carga" class="on">Cargar</button>
     <button data-tab="admin">Administración</button>
+    <span class="ayuda"><button id="bayuda" class="tema" type="button" aria-expanded="false">Ayuda</button>
+      <span id="mayuda" class="menu" hidden><a href="/ayuda/guia.pdf" target="_blank" rel="noopener">Guía rápida (PDF)</a><a href="/ayuda/cartel.pdf" target="_blank" rel="noopener">Cartel: cómo cargar (PDF)</a></span></span>
     <button id="tema" class="tema" type="button" title="Cambiar modo claro / oscuro">Modo oscuro</button>
   </nav>
 </header>
@@ -1309,6 +1316,11 @@ $("cambiar").onclick = async () => {
 
 setTipo(tipo); mostrarCarga(); cargarDatos();   // la lista se dibuja cuando llegan los datos
 if(USR) api("/api/sesion", {}).then(r => { if(r.status === 401) salir("vencida"); });
+
+/* ---- botón Ayuda: guía y cartel (PDF en datos\ayuda) ---- */
+$("bayuda").onclick = e => { e.stopPropagation(); const m = $("mayuda"); m.hidden = !m.hidden; $("bayuda").setAttribute("aria-expanded", String(!m.hidden)); };
+$("mayuda").querySelectorAll("a").forEach(a => a.onclick = () => { $("mayuda").hidden = true; });
+document.addEventListener("click", e => { if(!e.target.closest(".ayuda")) $("mayuda").hidden = true; });
 </script>
 </body>
 </html>
