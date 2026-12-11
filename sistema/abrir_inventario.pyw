@@ -55,7 +55,8 @@ def abrir_ventana():
     ]
     for exe in candidatos:
         if os.path.isfile(exe):
-            subprocess.Popen([exe, f"--app={URL}", "--window-size=1280,900"])
+            # ventana propia del programa, siempre maximizada
+            subprocess.Popen([exe, f"--app={URL}", "--start-maximized"])
             return
     webbrowser.open(URL)
 
