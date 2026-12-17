@@ -145,7 +145,7 @@ Si la persona no está: marcar <b>Provisoria</b> al definirla, o usar <b>Contras
 En su primer ingreso el programa le pide elegir una propia, distinta de la provisoria, antes de poder cargar.</td></tr>
 <tr><td>Etiquetas</td><td>Elegir insumos y cuántos por hoja (1, 4, 6 o 12) → se abre la hoja A4 con nombre, foto y código de barras.
 Imprimir, o elegir <i>Guardar como PDF</i> en la impresora, para la carpeta del depósito o para pegar en estantes.</td></tr>
-<tr><td>Cuenta / Excel</td><td>Descargar el Excel, copias de seguridad y cambiar la contraseña.</td></tr>
+<tr><td>Cuenta / Excel</td><td>Descargar el Excel, copias de seguridad, copia en otra carpeta y cambiar la contraseña.</td></tr>
 </table>
 <p class="small">La sesión de Administración se cierra a los <b>2 minutos</b> sin actividad.
 Contraseña de una persona olvidada: Administración → Personas → <i>Cambiar</i>, y la persona escribe una nueva.
@@ -232,5 +232,8 @@ Formato recomendado: <b>Code 128</b> o QR.</li>
 El programa guarda solo una copia diaria del Excel en <code>datos\backups</code> (conserva 30 días). En Administración → Cuenta / Excel se ven las copias,
 se descargan, y <b>Hacer copia ahora</b> guarda una antes de un cambio grande.<br>
 <b>Restaurar:</b> <code>Desinstalar.bat</code> → copiar la copia elegida sobre <code>datos\Inventario_Bajo_Soppalco.xlsx</code> (mismo nombre) → <code>Instalar.bat</code>.<br>
-Conviene además guardar de vez en cuando la carpeta <code>datos</code> completa fuera de la PC (pendrive o red).</div>
+<b>Copia en otra carpeta:</b> en Cuenta / Excel se pega la ruta de otro disco, pendrive o carpeta de red y se elige cada cuánto copiar.
+El programa copia ahí el Excel (con fecha y hora; conserva 60), las fotos y la ayuda, en <code>&lt;ruta&gt;\Inventario_Bajo_Soppalco</code>.
+Si la carpeta no está disponible, lo muestra como error y reintenta cada 15 minutos. <b>Copiar ahora</b> hace una en el momento.<br>
+<b>Restaurar desde ahí:</b> igual que arriba, con el Excel de <code>excel\</code>; las fotos van a <code>datos\fotos</code>.</div>
 </body></html>

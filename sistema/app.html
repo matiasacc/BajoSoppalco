@@ -408,6 +408,16 @@ tr.flash td{animation:fl 1s ease-out}
      <p class="mut" style="margin-top:0">Se hace una copia automática por día en <code>datos\backups</code> (se guardan las últimas 30, más 10 manuales).</p>
      <button id="bkahora" class="btn" type="button">Hacer copia ahora</button>
      <div class="tw" style="margin-top:8px"><table><thead><tr><th>Copia</th><th>Fecha</th><th>Tamaño</th><th></th></tr></thead><tbody id="bkt"></tbody></table></div>
+     <h3>Copia en otra carpeta (disco, pendrive o red)</h3>
+     <p class="mut" style="margin-top:0">Copia el Excel (una por vez, con fecha y hora), las fotos y la ayuda a la carpeta indicada, dentro de
+     <code>Inventario_Bajo_Soppalco</code>. Las fotos se copian solo si son nuevas o cambiaron. Se guardan las últimas 60 copias del Excel.</p>
+     <label>Ruta de la carpeta (copiar y pegar desde el Explorador)<input id="cxruta" type="text" spellcheck="false" placeholder="Ej.: D:\Copias  o  \\servidor\compartida\Inventario"></label>
+     <label>Frecuencia<select id="cxhoras"></select></label>
+     <div style="display:flex;gap:8px;flex-wrap:wrap">
+       <button id="cxguardar" class="btn pri" type="button">Guardar</button>
+       <button id="cxahora" class="btn" type="button">Copiar ahora</button>
+     </div>
+     <p id="cxestado" class="mut"></p>
      <h3>Cambiar contraseña</h3>
      <label>Actual<input id="pa" type="password" autocomplete="current-password"></label>
      <label>Nueva (mín. 6 caracteres)<input id="pn" type="password" autocomplete="new-password"></label>
@@ -817,7 +827,7 @@ document.querySelectorAll(".subnav button[data-sub]").forEach(b => b.onclick = (
   if(b.dataset.sub==="cri") loadCriticos();
   if(b.dataset.sub==="movs") loadMovs();
   if(b.dataset.sub==="pers") loadPers();
-  if(b.dataset.sub==="cuenta") loadBackups();
+  if(b.dataset.sub==="cuenta"){ loadBackups(); loadCopiaExt(); }
   if(b.dataset.sub==="etiq") loadEtiq();
 });
 
@@ -1301,6 +1311,34 @@ async function loadBackups(){
   $("bkt").innerHTML = r.d.backups.map(b => `<tr><td>${esc(b.nombre)}${b.manual?" <span class=mut>(manual)</span>":""}</td><td>${b.fecha}</td><td class=n>${b.kb} KB</td>
     <td><a href="/api/admin/backup_descargar?nombre=${encodeURIComponent(b.nombre)}&token=${encodeURIComponent(sess.get())}">Descargar</a></td></tr>`).join("") || `<tr><td colspan=4 class=mut>Todavía no hay copias.</td></tr>`;
 }
+const CXTXT = {0:"Desactivada",1:"Cada 1 hora",2:"Cada 2 horas",4:"Cada 4 horas",8:"Cada 8 horas",12:"Cada 12 horas",24:"Una vez por día",168:"Una vez por semana"};
+async function loadCopiaExt(){
+  const r = await api("/api/admin/copia_externa"); if(!r.ok) return;
+  const c = r.d;
+  $("cxhoras").innerHTML = c.frecuencias.map(h => `<option value="${h}">${CXTXT[h]||("Cada "+h+" h")}</option>`).join("");
+  $("cxhoras").value = String(c.horas);
+  if(document.activeElement !== $("cxruta")) $("cxruta").value = c.ruta;
+  const l = [];
+  if(c.en_curso) l.push("<b>Copiando…</b>");
+  l.push("Última copia: " + (c.ultima ? `<b>${esc(c.ultima)}</b>` + (c.detalle ? " — " + esc(c.detalle) : "") : "ninguna"));
+  if(c.proxima) l.push("Próxima: " + esc(c.proxima));
+  else if(!c.ruta || !c.horas) l.push("Copia automática desactivada.");
+  if(c.error) l.push(`<span style="color:#c62828"><b>Último error:</b> ${esc(c.error)}</span>`);
+  $("cxestado").innerHTML = l.join("<br>");
+}
+$("cxguardar").onclick = async () => {
+  const r = await api("/api/admin/copia_externa", {accion:"guardar", ruta:$("cxruta").value, horas:+$("cxhoras").value});
+  msg($("amsg"), esc(r.ok ? r.d.msg : r.d.error), r.ok ? "ok" : "err");
+  if(r.ok) $("cxruta").blur();
+  loadCopiaExt();
+};
+$("cxahora").onclick = async () => {
+  $("cxahora").disabled = true; msg($("amsg"), "Copiando…");
+  const r = await api("/api/admin/copia_externa", {accion:"ahora"});
+  $("cxahora").disabled = false;
+  msg($("amsg"), esc(r.ok ? r.d.msg : r.d.error), r.ok ? "ok" : "err");
+  loadCopiaExt();
+};
 $("bkahora").onclick = async () => {
   const r = await api("/api/admin/backup", {});
   msg($("amsg"), esc(r.ok ? r.d.msg : r.d.error), r.ok ? "ok" : "err");

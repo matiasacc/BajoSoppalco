@@ -68,8 +68,10 @@ def load_config():
 
 
 def save_config(cfg):
-    with open(CONFIG, "w", encoding="utf-8") as fh:
-        json.dump(cfg, fh, indent=1)
+    tmp = CONFIG + ".tmp"                   # escritura atómica: un corte no deja el archivo a medias
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(cfg, fh, indent=1, ensure_ascii=False)
+    os.replace(tmp, CONFIG)
 
 
 def check_password(pw):
@@ -293,6 +295,193 @@ def api_admin_backup_post():
     return (200, dict(ok=True, msg=f"Copia guardada: {n}")) if n else (400, dict(error="No hay planilla para copiar."))
 
 
+# ---------------------------------------------------------------- copia externa (otra carpeta / red)
+# Copia el Excel (con fecha), los pendientes, las fotos y la ayuda a una carpeta que elige el administrador
+# (otro disco, un pendrive o una carpeta de red). Queda en <ruta>\Inventario_Bajo_Soppalco\
+EXT_NOMBRE = "Inventario_Bajo_Soppalco"
+EXT_MAX_EXCEL = 60                          # copias fechadas del Excel que se conservan en la carpeta externa
+EXT_FRECUENCIAS = (0, 1, 2, 4, 8, 12, 24, 168)   # horas (0 = desactivada)
+EXT_REINTENTO = 900                         # si falla (red caída, PC apagada), reintenta a los 15 min
+CFG_LOCK = threading.Lock()
+EXT_LOCK = threading.Lock()                 # una copia externa a la vez
+EXT_ESTADO = dict(en_curso=False, ultimo_intento=0.0)
+
+
+def _cfg_ext():
+    c = load_config().get("copia_externa") or {}
+    return dict(ruta=c.get("ruta", ""), horas=int(c.get("horas", 24)), ultima=c.get("ultima", ""),
+                error=c.get("error", ""), detalle=c.get("detalle", ""))
+
+
+def _guardar_cfg_ext(**cambios):
+    with CFG_LOCK:
+        cfg = load_config()
+        c = cfg.get("copia_externa") or {}
+        c.update(cambios)
+        cfg["copia_externa"] = c
+        save_config(cfg)
+
+
+def limpiar_ruta(r):
+    r = cm.norm(r).strip().strip('"').strip("'").strip()
+    return r.rstrip("\\/") if len(r) > 3 else r      # "D:\" queda igual
+
+
+def validar_ruta(r):
+    """Devuelve un mensaje de error, o "" si la carpeta sirve."""
+    if not r:
+        return "Pegar la ruta de la carpeta."
+    if not os.path.isabs(r):
+        return "La ruta debe ser completa, por ejemplo D:\\Copias o \\\\servidor\\carpeta."
+    if not os.path.isdir(r):
+        return "La carpeta no existe o no hay acceso desde esta PC."
+    real, datos = os.path.normcase(os.path.realpath(r)), os.path.normcase(os.path.realpath(cm.DATOS))
+    if real == datos or real.startswith(datos + os.sep):
+        return "La copia no puede ir dentro de la carpeta datos del programa."
+    prueba = os.path.join(r, f".prueba_inventario_{secrets.token_hex(4)}")
+    try:
+        with open(prueba, "w") as fh:
+            fh.write("ok")
+        os.remove(prueba)
+    except OSError:
+        return "No se puede escribir en esa carpeta (permisos o red)."
+    return ""
+
+
+def _espejar(origen, destino):
+    """Copia archivos nuevos o modificados (no borra nada en el destino). Devuelve cuántos copió."""
+    if not os.path.isdir(origen):
+        return 0
+    os.makedirs(destino, exist_ok=True)
+    n = 0
+    for f in os.listdir(origen):
+        o, d = os.path.join(origen, f), os.path.join(destino, f)
+        if not os.path.isfile(o) or f.startswith((".", "~$")):
+            continue
+        so = os.stat(o)
+        if os.path.isfile(d):
+            sd = os.stat(d)
+            if sd.st_size == so.st_size and abs(sd.st_mtime - so.st_mtime) < 2:
+                continue
+        tmp = d + ".copiando"
+        shutil.copy2(o, tmp)                 # copy2: conserva la fecha, para saber si cambió
+        os.replace(tmp, d)
+        n += 1
+    return n
+
+
+def hacer_copia_externa(ruta=None):
+    """Devuelve (ok, mensaje). Guarda el resultado en la configuración."""
+    ruta = ruta or _cfg_ext()["ruta"]
+    if not EXT_LOCK.acquire(blocking=False):
+        return False, "Ya hay una copia en curso."
+    EXT_ESTADO.update(en_curso=True, ultimo_intento=time.time())
+    try:
+        err = validar_ruta(ruta)
+        if err:
+            raise RuntimeError(err)
+        base = os.path.join(ruta, EXT_NOMBRE)
+        dexcel = os.path.join(base, "excel")
+        os.makedirs(dexcel, exist_ok=True)
+        ahora = dt.datetime.now()
+        sello = f"{ahora:%Y-%m-%d_%H%M}"
+        tmp_local = os.path.join(cm.DATOS, f".copia_ext_{secrets.token_hex(4)}.xlsx")
+        try:
+            with LOCK:                       # instantánea del Excel sin bloquear la carga mientras viaja por la red
+                if not os.path.exists(cm.XLSX):
+                    raise RuntimeError("No hay planilla para copiar.")
+                shutil.copy(cm.XLSX, tmp_local)
+                pend = None
+                if os.path.exists(PEND):
+                    with open(PEND, "rb") as fh:
+                        pend = fh.read()
+            destino = os.path.join(dexcel, f"Inventario_{sello}.xlsx")
+            shutil.copy(tmp_local, destino + ".copiando")
+            os.replace(destino + ".copiando", destino)
+        finally:
+            try:
+                os.remove(tmp_local)
+            except OSError:
+                pass
+        if pend:
+            with open(os.path.join(dexcel, f"pendientes_{sello}.json"), "wb") as fh:
+                fh.write(pend)
+        nf = _espejar(FOTOS, os.path.join(base, "fotos"))
+        _espejar(AYUDA, os.path.join(base, "ayuda"))
+        viejas = sorted(f for f in os.listdir(dexcel) if re.match(r"^Inventario_\d{4}-\d{2}-\d{2}_\d{4}\.xlsx$", f))
+        for f in viejas[:-EXT_MAX_EXCEL]:
+            for g in (f, f.replace("Inventario_", "pendientes_").replace(".xlsx", ".json")):
+                try:
+                    os.remove(os.path.join(dexcel, g))
+                except OSError:
+                    pass
+        detalle = "Excel copiado; " + ("sin fotos nuevas." if not nf else "1 foto nueva o modificada." if nf == 1
+                                        else f"{nf} fotos nuevas o modificadas.")
+        _guardar_cfg_ext(ultima=ahora.strftime("%d/%m/%Y %H:%M"), ts=time.time(), error="", detalle=detalle)
+        return True, f"Copia hecha en {base}. {detalle}"
+    except Exception as e:
+        texto = str(e) if isinstance(e, RuntimeError) else f"No se pudo copiar: {e}"
+        _guardar_cfg_ext(error=f"{dt.datetime.now():%d/%m/%Y %H:%M} - {texto}")
+        return False, texto
+    finally:
+        EXT_ESTADO["en_curso"] = False
+        EXT_LOCK.release()
+
+
+def ciclo_copia_externa():
+    time.sleep(60)                           # deja arrancar el servidor
+    while True:
+        try:
+            c = load_config().get("copia_externa") or {}
+            horas = int(c.get("horas", 24))
+            if c.get("ruta") and horas > 0:
+                vence = float(c.get("ts", 0)) + horas * 3600
+                reintento = EXT_ESTADO["ultimo_intento"] + EXT_REINTENTO
+                if time.time() >= max(vence, reintento if c.get("error") else 0):
+                    ok, m = hacer_copia_externa(c["ruta"])
+                    if not ok:
+                        print("Aviso: copia externa:", m)
+        except Exception as e:
+            print("Aviso: copia externa:", e)
+        time.sleep(60)
+
+
+def api_admin_copia_ext_get():
+    c = _cfg_ext()
+    prox = ""
+    ts = float((load_config().get("copia_externa") or {}).get("ts", 0))
+    if c["ruta"] and c["horas"] > 0:
+        prox = "en el próximo minuto" if not ts else dt.datetime.fromtimestamp(ts + c["horas"] * 3600).strftime("%d/%m/%Y %H:%M")
+    return 200, dict(c, proxima=prox, en_curso=EXT_ESTADO["en_curso"], frecuencias=list(EXT_FRECUENCIAS))
+
+
+def api_admin_copia_ext_post(body):
+    accion = cm.norm(body.get("accion"))
+    if accion == "guardar":
+        ruta = limpiar_ruta(body.get("ruta"))
+        try:
+            horas = int(body.get("horas"))
+        except (TypeError, ValueError):
+            horas = -1
+        if horas not in EXT_FRECUENCIAS:
+            return 400, dict(error="Frecuencia no válida.")
+        if ruta:
+            err = validar_ruta(ruta)
+            if err:
+                return 400, dict(error=err)
+        elif horas:
+            return 400, dict(error="Pegar la ruta de la carpeta, o elegir Desactivada.")
+        cambio = ruta != _cfg_ext()["ruta"]
+        _guardar_cfg_ext(ruta=ruta, horas=horas, error="", **({"ts": 0, "ultima": "", "detalle": ""} if cambio else {}))
+        txt = "Copia externa desactivada." if not horas else \
+              "Guardado. " + ("La primera copia se hace en el próximo minuto." if cambio else "")
+        return 200, dict(ok=True, msg=txt.strip())
+    if accion == "ahora":
+        ok, m = hacer_copia_externa()
+        return (200, dict(ok=True, msg=m)) if ok else (400, dict(error=m))
+    return 400, dict(error="Acción no válida.")
+
+
 # ---------------------------------------------------------------- API
 def api_datos():
     wb, items, movs, st, npend = snapshot()
@@ -426,11 +615,12 @@ def api_password(body):
     nueva = cm.norm(body.get("nueva"))
     if len(nueva) < 6:
         return 400, dict(error="La nueva contraseña debe tener al menos 6 caracteres.")
-    cfg = load_config()
-    cfg["salt"] = secrets.token_hex(16)
-    cfg["hash"] = _hash(nueva, cfg["salt"])
-    cfg["clave_inicial"] = False
-    save_config(cfg)
+    with CFG_LOCK:
+        cfg = load_config()
+        cfg["salt"] = secrets.token_hex(16)
+        cfg["hash"] = _hash(nueva, cfg["salt"])
+        cfg["clave_inicial"] = False
+        save_config(cfg)
     return 200, dict(ok=True)
 
 
@@ -967,6 +1157,8 @@ class H(BaseHTTPRequestHandler):
                 return self._guard(api_admin_personas_get)
             if path == "/api/admin/backups":
                 return self._guard(api_admin_backups_get)
+            if path == "/api/admin/copia_externa":
+                return self._guard(api_admin_copia_ext_get)
             if path == "/api/admin/exportar":
                 q = parse_qs(urlparse(self.path).query)
                 g = lambda k: q.get(k, [""])[0]
@@ -1049,6 +1241,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, dict(ok=True))
             if path == "/api/admin/backup":
                 return self._guard(api_admin_backup_post)
+            if path == "/api/admin/copia_externa":
+                return self._guard(api_admin_copia_ext_post, body)
             if path == "/api/admin/criticos":
                 return self._guard(api_admin_criticos_post, body)
             if path == "/api/admin/oc":
@@ -1121,6 +1315,7 @@ def main():
     except Exception as e:                   # Excel abierto u otro problema: se reintenta al usar la sección
         print("Aviso: no se pudieron preparar las hojas de insumos críticos:", e)
     threading.Thread(target=ciclo_backup, daemon=True).start()
+    threading.Thread(target=ciclo_copia_externa, daemon=True).start()
     print("=" * 60)
     print(" INVENTARIO BAJO SOPPALCO - servidor de carga")
     print(f"   En esta PC:        http://localhost:{PORT}")
