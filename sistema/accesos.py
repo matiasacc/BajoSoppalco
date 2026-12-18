@@ -161,8 +161,11 @@ def ip_local():
 
 # ---------------------------------------------------------------- acciones
 def instalar():
-    with open(LOG, "w", encoding="utf-8") as fh:
-        fh.write(f"==== {dt.datetime.now():%d/%m/%Y %H:%M} ====\n")
+    try:                               # el registro es opcional: si el archivo está bloqueado, se sigue igual
+        with open(LOG, "w", encoding="utf-8") as fh:
+            fh.write(f"==== {dt.datetime.now():%d/%m/%Y %H:%M} ====\n")
+    except OSError as e:
+        print(f"      (No se pudo escribir el registro instalacion.log: {e.strerror}. Se continua igual.)")
     paso("[1/3] Verificando el programa...")
     sys.path.insert(0, BASE)
     try:
