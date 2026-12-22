@@ -754,6 +754,47 @@ def api_admin_maestro_post(body):
             cm.style_maestro_row(mae, r)
             mae.auto_filter.ref = f"A1:P{r}"
             msg = f"{cod} agregado."
+        elif accion == "renombrar":
+            cod = cm.norm(body.get("cod")).upper()
+            if cod not in items:
+                return 400, dict(error=f"No existe {cod}")
+            nuevo, e = cm.limpiar_codigo(body.get("nuevo"))
+            if e:
+                return 400, dict(error=e)
+            if nuevo == cod:
+                return 400, dict(error="El código nuevo es igual al actual.")
+            if nuevo in items:
+                return 400, dict(error=f"El código {nuevo} ya existe.")
+            it = items[cod]
+            nb = cm.norm_bar(nuevo)
+            for c2, it2 in items.items():
+                if c2 != cod and nb in (cm.norm_bar(c2), cm.norm_bar(it2["bar"])):
+                    return 400, dict(error=f"El código {nuevo} se confunde con {c2} al escanear (solo cambian signos). "
+                                           "Usar otro código.")
+            # el código cambia en todas las hojas, para no perder el historial
+            n = 0
+            hojas = [(mov, 3)]
+            if "Anulados" in wb.sheetnames:
+                hojas.append((wb["Anulados"], 3))
+            if cr.SH_CRI in wb.sheetnames:
+                hojas.append((wb[cr.SH_CRI], cr.C_COD))
+            if cr.SH_OC in wb.sheetnames:
+                hojas.append((wb[cr.SH_OC], cr.O_COD))
+            for ws_, col in hojas:
+                for rr in range(2, cm.last_row(ws_) + 1):
+                    c_ = ws_.cell(row=rr, column=col)
+                    if cm.norm(c_.value).upper() == cod:
+                        c_.value = nuevo
+                        n += ws_ is mov
+            mae.cell(row=it["fila"], column=cm.M_COD).value = nuevo
+            # las etiquetas ya impresas tienen el código viejo: si no hay código de barras propio,
+            # el viejo queda como código de barras para que se sigan pudiendo escanear
+            extra = ""
+            if not cm.norm(it["bar"]):
+                mae.cell(row=it["fila"], column=cm.M_BAR).value = cod
+                extra = f" Las etiquetas viejas siguen sirviendo: {cod} quedó como código de barras."
+            renombrar_foto = os.path.exists(foto_path(cod))
+            msg = f"Código cambiado: {cod} → {nuevo} ({n} movimiento(s) actualizados).{extra}"
         elif accion == "borrar":
             cod = cm.norm(body.get("cod")).upper()
             if cod not in items:
@@ -775,6 +816,11 @@ def api_admin_maestro_post(body):
             save_wb(wb)
         except PermissionError:
             return 409, dict(error="El Excel está abierto: cerralo y volvé a guardar.")
+        if accion == "renombrar" and renombrar_foto:
+            try:
+                os.replace(foto_path(cod), foto_path(nuevo))
+            except OSError:
+                msg += " No se pudo renombrar la foto: volver a subirla."
         regenerar_html(wb)
         return 200, dict(ok=True, msg=msg)
 
@@ -1014,7 +1060,60 @@ def api_admin_oc_post(body):
             return 400, dict(error="Fila inválida.")
         return _escribir_criticos(lambda wb, items: cr.guardar_oc(wb, items, body.get("campos") or {}, "Administración",
                                                                    fila=fila, orig=body.get("orig") or {}))
+    if accion == "recibir":
+        return api_admin_oc_recibir(body)
     return 400, dict(error="Acción desconocida.")
+
+
+def api_admin_oc_recibir(body):
+    """Registra la llegada de una OC: una ENTRADA con el Nº de OC como referencia (eso la da por recibida)."""
+    try:
+        fila = int(body.get("fila"))
+    except (TypeError, ValueError):
+        return 400, dict(error="Fila inválida.")
+    orig = body.get("orig") or {}
+    with LOCK:
+        flush_pend()
+        if read_pend():
+            return 409, dict(error="Hay movimientos pendientes porque el Excel está abierto. Cerrá el Excel y reintentá.")
+        wb = openpyxl.load_workbook(cm.XLSX)
+        cr.asegurar_hojas(wb)
+        items = cm.read_maestro(wb)
+        o = next((x for x in cr.leer_oc(wb) if x["fila"] == fila), None)
+        if not o or cr.norm_ref(o["nro"]) != cr.norm_ref(orig.get("nro")) or o["cod"] != cm.norm(orig.get("cod")).upper():
+            return 409, dict(error="El Excel cambió desde que se abrió la lista. Actualizá y reintentá.")
+        if o["anulada"]:
+            return 400, dict(error="La OC está anulada.")
+        it = items.get(o["cod"])
+        if not it:
+            return 400, dict(error=f"{o['cod']} no está en el Maestro.")
+        cant = cm.num(body.get("cant"))
+        if cant is None or cant <= 0:
+            return 400, dict(error="Cantidad recibida: tiene que ser mayor que 0.")
+        validas = {u.lower(): u for u in (it["ub"], it["emp"], it.get("emp2")) if u}
+        unidad = validas.get((cm.norm(body.get("unidad")) or it["ub"]).lower())
+        if not unidad:
+            return 400, dict(error=f"Unidad no válida para {o['cod']}.")
+        if cm.base_qty(it, cant, unidad) is None:
+            return 400, dict(error=f"El empaque '{unidad}' no tiene cantidad definida en el Maestro: cargar en {it['ub']}.")
+        hoy = dt.date.today()
+        fecha = cr._fecha(body.get("fecha")) if cm.norm(body.get("fecha")) else hoy
+        if not fecha:
+            return 400, dict(error="Fecha inválida.")
+        if fecha > hoy:
+            return 400, dict(error="La fecha de recepción no puede ser futura.")
+        ahora = dt.datetime.now()
+        m = dict(fecha=fecha, tipo="ENTRADA", cod=o["cod"], cant=cant, unidad=unidad, persona="Administración",
+                 origen=f"Recepción OC {ahora:%d/%m/%Y %H:%M}", obs=cm.norm(body.get("obs"))[:200] or None,
+                 ref=o["nro"][:40])
+        append_movs(wb, [m])
+        cm.rebuild_stock(wb)
+        try:
+            save_wb(wb)
+        except PermissionError:
+            return 409, dict(error="El Excel está abierto: cerralo y reintentá.")
+        regenerar_html(wb)
+    return 200, dict(ok=True, msg=f"Recepción registrada: ENTRADA de {cm.fmt(cant)} {unidad} de {o['cod']} (OC {o['nro']}).")
 
 
 def api_admin_anular(body):

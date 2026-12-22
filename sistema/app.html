@@ -355,7 +355,7 @@ tr.flash td{animation:fl 1s ease-out}
      <div id="cv-oc" hidden>
        <div class="bar filtros">
          <label>Mostrar<select id="cofil"><option value="abiertas">Abiertas (en curso y atrasadas)</option><option value="">Todas</option></select></label>
-         <span class="mut">La recepción se calcula sola: al cargar la ENTRADA, escribir el mismo Nº de OC en <i>Nº de OC o remito</i>.</span>
+         <span class="mut">Cuando llega el material: botón <b>Recibir</b> en la OC (carga la ENTRADA). También cuenta una ENTRADA cargada con el mismo Nº en <i>Nº de OC o remito</i>.</span>
        </div>
        <div class="tw"><table class="mt ot">
         <thead><tr><th>Nº OC / Requi</th><th>Insumo</th><th>Fecha emisión</th><th>Cantidad pedida</th><th>Unidad</th><th>Fecha prometida<br>(opcional)</th>
@@ -842,7 +842,7 @@ function cell(k, v, cls, ph){ return `<td><input data-f="${k}" class="${cls}" va
 function renderMaestro(){
   const rows = M.filter(i => hasAll(i.cod+" "+i.ins+" "+i.sec+" "+i.ubi+" "+(i.prov||"")+" "+(i.palt||""), $("mf").value));
   let h = `<tr><td><input data-f="cod" placeholder="NUEVO" maxlength="30" title="Hasta 30 caracteres: letras, números, espacio y - . _ / + # ( )" style="min-width:110px"></td>` + MF.map(([k,c]) => cell(k,"",c,true)).join("") + `<td></td><td></td><td></td><td><button class="btn sm pri" data-new type="button">Agregar</button></td></tr>`;
-  h += rows.map(i => `<tr data-c="${esc(i.cod)}" class="${claseEstado(i.estado)}" title="${esc(i.estado)}"><td><b>${esc(i.cod)}</b></td>` + MF.map(([k,c]) => cell(k,i[k],c)).join("") +
+  h += rows.map(i => `<tr data-c="${esc(i.cod)}" class="${claseEstado(i.estado)}" title="${esc(i.estado)}"><td style="white-space:nowrap"><b>${esc(i.cod)}</b> <button class="btn sm" data-ren type="button" title="Cambiar el código (part number)">✎</button></td>` + MF.map(([k,c]) => cell(k,i[k],c)).join("") +
        `<td class=c style="white-space:nowrap">${i.foto ? `<img class="th" src="/foto/${encodeURIComponent(i.cod)}?v=${i.foto}" data-fsub title="Cambiar foto" alt=""><button class="btn sm" data-fdel type="button" title="Quitar foto">✕</button>` : `<button class="btn sm" data-fsub type="button">Subir</button>`}</td>` +
        `<td class="n st">${i.act===null?"*":fmt(i.act)}</td><td class=n>${i.nmov}</td><td style="white-space:nowrap"><button class="btn sm" data-save disabled type="button">Guardar</button> ${i.nmov?"":`<button class="btn sm" data-del type="button">Borrar</button>`}</td></tr>`).join("");
   $("mt").innerHTML = h;
@@ -858,6 +858,15 @@ function renderMaestro(){
     const cod = b.closest("tr").dataset.c;
     if(!confirm(`¿Borrar ${cod} del maestro?`)) return;
     const r = await api("/api/admin/maestro", {accion:"borrar", cod});
+    msg($("amsg"), esc(r.ok ? r.d.msg : r.d.error), r.ok ? "ok" : "err");
+    if(r.ok){ await loadMaestro(); cargarDatos(); }
+  });
+  $("mt").querySelectorAll("[data-ren]").forEach(b => b.onclick = async () => {
+    const cod = b.closest("tr").dataset.c;
+    const nuevo = (prompt(`Nuevo código (part number) para ${cod}:\n\nSe cambia también en todos sus movimientos, insumos críticos, OC y la foto.`, cod) || "").trim();
+    if(!nuevo || nuevo.toUpperCase() === cod) return;
+    if(!confirm(`¿Cambiar ${cod} por ${nuevo.toUpperCase()}?`)) return;
+    const r = await api("/api/admin/maestro", {accion:"renombrar", cod, nuevo});
     msg($("amsg"), esc(r.ok ? r.d.msg : r.d.error), r.ok ? "ok" : "err");
     if(r.ok){ await loadMaestro(); cargarDatos(); }
   });
@@ -1099,7 +1108,7 @@ function renderCrOC(pre){
      <td class=n>${fmt(o.cant)}</td><td>${esc((insumo(o.cod)||{}).ub||"")}</td><td class=c>${o.prom}</td><td class=c>${o.prev}</td>
      <td class=n>${fmt(o.recibido)}</td><td class=n>${o.pendiente?fmt(o.pendiente):""}</td>
      <td class=c>${OC_EST[o.estado] ? `<span class="est e-${OC_EST[o.estado]}">${o.estado}</span>` : `<span class=mut>${o.estado}</span>`}</td>
-     <td class=n>${o.atraso ?? ""}</td><td>${esc(o.obs)}</td><td><button class="btn sm" data-ed="${o.fila}" type=button>Editar</button></td></tr>`).join("");
+     <td class=n>${o.atraso ?? ""}</td><td>${esc(o.obs)}</td><td style="white-space:nowrap">${o.estado === "En curso" || o.estado === "Atrasada" ? `<button class="btn sm pri" data-rec="${o.fila}" type=button>Recibir</button> ` : ""}<button class="btn sm" data-ed="${o.fila}" type=button>Editar</button></td></tr>`).join("");
   if(crit && !ocs.length) h += `<tr><td colspan=13 class=mut>${fil ? "No hay OC abiertas." : "Todavía no hay OC cargadas."}</td></tr>`;
   $("cot").innerHTML = h;
   const nv = $("cot").querySelector("tr[data-nueva]");
@@ -1126,6 +1135,37 @@ function renderCrOC(pre){
     };
   }
   $("cot").querySelectorAll("button[data-ed]").forEach(b => b.onclick = () => editarOC(b.closest("tr"), CR.ocs.find(o => o.fila === +b.dataset.ed)));
+  $("cot").querySelectorAll("button[data-rec]").forEach(b => b.onclick = () => recibirOC(b.closest("tr"), CR.ocs.find(o => o.fila === +b.dataset.rec)));
+}
+function recibirOC(tr, o){
+  const i = insumo(o.cod);
+  tr.classList.add("dirty");
+  tr.innerHTML = `<td><b>${esc(o.nro)}</b></td><td>${esc(o.cod)} · ${esc(o.ins)}</td>
+    <td colspan=2 class=c style="white-space:nowrap">Llegó: <input data-x=cant class=n inputmode="decimal" value="${o.pendiente}" style="width:80px;display:inline-block"></td>
+    <td><select data-x=uni>${uniOptsCr(i)}</select></td>
+    <td colspan=2><input data-x=fecha type=date value="${hoyISO()}" max="${hoyISO()}" title="Fecha de recepción"></td>
+    <td colspan=4 class=mut data-x=hint style="font-size:12px"></td>
+    <td><input data-x=obs placeholder="Remito / observaciones" class=o></td>
+    <td style="white-space:nowrap"><button class="btn sm pri" data-ok type=button>Confirmar</button> <button class="btn sm" data-no type=button>Cancelar</button></td>`;
+  const g = k => tr.querySelector(`[data-x=${k}]`);
+  const hint = () => {
+    const q = parseFloat((g("cant").value || "").replace(",", ".")), b = q > 0 ? aBase(i, q, g("uni").value) : null;
+    let t = `Pendiente: ${fmt(o.pendiente)} ${esc(plural((i||{}).ub||"", o.pendiente))}.`;
+    if(b !== null && q > 0){
+      if(g("uni").value !== (i||{}).ub) t += ` Son ${fmt(b)} ${esc(plural(i.ub, b))}.`;
+      t += b < o.pendiente - 1e-9 ? " Queda abierta por el resto." : b > o.pendiente + 1e-9 ? " Llegó más de lo pedido." : " Se cierra la OC.";
+    }
+    g("hint").innerHTML = t + " Se registra como ENTRADA con la OC como referencia.";
+  };
+  g("cant").oninput = hint; g("uni").onchange = hint; hint();
+  g("cant").focus(); g("cant").select();
+  tr.querySelector("[data-no]").onclick = () => renderCrOC();
+  tr.querySelector("[data-ok]").onclick = async () => {
+    const r = await api("/api/admin/oc", {accion:"recibir", fila:o.fila, orig:{nro:o.nro, cod:o.cod},
+      cant:g("cant").value.replace(",", "."), unidad:g("uni").value, fecha:g("fecha").value, obs:g("obs").value});
+    msg($("amsg"), esc(r.ok ? r.d.msg : r.d.error), r.ok ? "ok" : "err");
+    if(r.ok){ loadCriticos(); cargarDatos(); }
+  };
 }
 $("cofil").onchange = () => renderCrOC();
 function editarOC(tr, o){
