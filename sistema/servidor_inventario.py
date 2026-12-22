@@ -39,6 +39,10 @@ BASE = cm.BASE
 CONFIG = os.path.join(BASE, "config_inventario.json")
 PEND = os.path.join(cm.DATOS, "pendientes.json")
 APP = os.path.join(BASE, "app.html")
+# la pantalla se lee una sola vez al arrancar: así siempre coincide con el código que está corriendo
+# (si se actualiza con git pull sin reiniciar, se sigue viendo la versión anterior completa, sin errores)
+with open(APP, encoding="utf-8") as _fh:
+    APP_HTML = _fh.read()
 PORT = int(os.environ.get("INVENTARIO_PORT", "8080"))
 # Por defecto atiende a toda la red interna (como siempre). Si existe sistema/solo_local.on
 # atiende solo a esta PC (crear ese archivo vacío a mano si se quisiera restringir).
@@ -1204,8 +1208,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
-            with open(APP, encoding="utf-8") as fh:
-                return self._send(200, fh.read(), "text/html; charset=utf-8")
+            return self._send(200, APP_HTML, "text/html; charset=utf-8")
         if path.startswith("/foto/"):
             from urllib.parse import unquote
             cod = unquote(path[len("/foto/"):]).upper()
